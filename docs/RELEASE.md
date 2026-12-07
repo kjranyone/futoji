@@ -34,6 +34,9 @@ flutter build appbundle --release --target-platform android-arm64   # Play 提�
 
 - [ ] `./dev.ps1 analyze` と `./dev.ps1 test` が通る
 - [ ] 実機で 撮影 → 切り抜き → 保存 → 閲覧 → 手書き → PDF 共有 を一通り確認
+- [ ] 実機で PDF を取り込む: ホームの「PDF を取り込む」で新しいブックに、ブックのメニューから既存の
+      ブックの末尾に。取り込んだページがビューアで読めること。途中で「中断」したら取り込み済みの
+      ページだけが残ること
 - [ ] 設定画面の「開発者向け」がすべてオフの状態で通常利用に問題がない
 - [ ] 設定 → オープンソースライセンス が開ける
 - [ ] 設定 → バックアップを書き出す → 保存先を選んで保存 (Download / Google ドライブ) → アンインストール →
@@ -111,7 +114,7 @@ gh run list --workflow android.yml           # 進み具合
 
 - データの収集: **なし** (通信を行わず、開発者のサーバーもない。AndroidManifest に INTERNET 権限なし)
 - データの共有: **なし** (PDF・バックアップ zip は利用者の操作で OS の共有シートに渡すだけ)
-- 端末内に保存するデータ: 撮影画像・ブックのメタデータ・手書きメモ (アプリ専用領域)
+- 端末内に保存するデータ: 撮影画像・取り込んだ PDF のページ画像・ブックのメタデータ・手書きメモ (アプリ専用領域)
 - 権限: CAMERA (紙資料の撮影のみ)
 
 ## iOS
@@ -128,3 +131,6 @@ macOS で次を確認すること。
 - [ ] `flutter build ios --release` が通る (ブリッジングヘッダの `onnxruntime_c_api.h` が見つかる)
 - [ ] 実機で起動ログに `PaperNet: model unavailable` が出ず、紙面の自動検出が動く
 - [ ] カメラ権限の説明文 (`Info.plist` の `NSCameraUsageDescription`) が表示される
+- [ ] PDF を取り込める (ホームの「PDF を取り込む」→ 確認 → ページが保存される)。iOS は
+      `AppDelegate.swift` の `PdfRasterizer` (CGPDFDocument) で描いており、Windows 上ではビルド・
+      動作を確認していない。横向き (/Rotate 90) のページやパスワード付きの PDF も併せて確認すること

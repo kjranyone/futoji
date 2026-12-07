@@ -14,6 +14,7 @@ import '../widgets/dialogs.dart';
 import '../widgets/edge_swipe_back.dart';
 import '../widgets/image_fade_in.dart';
 import '../widgets/pdf_actions.dart';
+import '../widgets/pdf_import_actions.dart';
 
 /// ページ一覧。ブック一覧・ページ一覧・ビューアは黒背景で揃える。
 /// テーマは画面の外側に置く (内側だと、ここから開くダイアログやメニューに届かない)。
@@ -432,6 +433,15 @@ class _DocumentScreenState extends State<_DocumentView> {
               onTap: () {
                 Navigator.of(ctx).pop();
                 _startReorder();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.upload_file_outlined),
+              title: const Text('PDF を取り込む'),
+              subtitle: const Text('PDF の各ページをこのブックの末尾に追加'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                promptPdfImport(context, document: widget.document);
               },
             ),
             ListTile(

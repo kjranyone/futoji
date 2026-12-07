@@ -29,6 +29,7 @@
 | 機能 | 内容 |
 |---|---|
 | 📷 カメラ読み取り | 連続撮影対応。1 冊のブックにページをどんどん追加できる |
+| 📄 PDF 取り込み | 端末内の PDF ファイルを、新しいブックとして、または既存のブックの末尾に取り込む。各ページを OS 標準のレンダラで画像化するので、取り込んだ後は撮影したページと同じように手書き・並べ替え・PDF 書き出しができる |
 | 🟢 リアルタイム紙面検出 | プレビュー中も常駐 isolate が約150ms間隔で四隅を検出し、枠をライブ表示 |
 | 🤖 自動撮影モード | 紙面が約0.5秒安定したら自動シャッター。切り抜きをスキップして直接保存。紙を入れ替えると次々撮影できる |
 | 🔍 紙面検出 | **学習済み超軽量ネット (TinyUNet, ONNX 1.5MB)** で紙マスクを推論 → 純 Dart 後処理 (連結成分 → 凸包 → 最大面積四角形)。モデル不在時はヒューリスティック (大津の二値化ベース) へ自動フォールバック。四隅はドラッグで手動調整・再検出・回転も可能 |
@@ -51,6 +52,11 @@
 - 画像処理: `image` (デコード/リサイズ) + 自前実装 (検出・ホモグラフィ・台形補正) + `flutter_image_compress` (WebP エンコード)
 - 重い処理 (デコード〜補正〜JPEGエンコード) は `Isolate.run` で UI をブロックしない
 - PDF 生成: `pdf` (Apache-2.0, 純 Dart) / 共有: `share_plus` (BSD-3)
+- PDF 読み込み: OS 標準の PDF レンダラ (Android: PdfRenderer / iOS: CGPDFDocument) を自前の
+  MethodChannel (`futoji/pdf`) で呼び、1 ページずつ長辺 2600px (最大 300dpi) で描いて WebP に保存
+  (`lib/services/pdf_import.dart`、`PdfRasterizer.kt`、`AppDelegate.swift`)。PDF 全体をメモリに
+  載せず、ページを保存するたびに次のページを Dart から要求するので、ページ数が多くてもメモリが膨らまず、
+  途中で中断できる
 - 減色: 純 Dart のメディアンカット (`lib/services/color_quantizer.dart`、isolate 内で処理)
 - 紙面検出ネット: 自前学習の TinyUNet (~386k パラメータ)。合成データ (ホモグラフィ+照明ムラ+白背景+影+擬似文字) +
   `training_data/paper_photos/` の生成写真200枚 (BiRefNet (MIT) が生成した擬似マスク) で学習。
@@ -88,6 +94,7 @@ lib/
 │   ├── warper.dart            # ホモグラフィ + 台形補正 (純 Dart)
 │   ├── staff_dewarp.dart      # 五線ベースの曲がり補正 (純 Dart)
 │   ├── image_pipeline.dart    # デコード→回転→補正→WebP保存の一連処理
+│   ├── pdf_import.dart        # PDF 取り込み (ページの描画はプラットフォーム側に頼る)
 │   ├── db_service.dart        # Hive の初期化
 │   ├── storage.dart           # 画像ファイルの保存先管理
 │   └── ids.dart               # ID 生成
@@ -98,7 +105,7 @@ lib/
 │   ├── crop_screen.dart       # 四隅調整 / 回転 / 自動検出
 │   ├── document_screen.dart   # ページ一覧
 │   └── viewer_screen.dart     # 全画面ブラウズ + 手書き
-└── widgets/                   # 手書きレイヤー / コーナー枠 / 共通ダイアログ
+└── widgets/                   # 手書きレイヤー / コーナー枠 / 共通ダイアログ / PDF の書き出し・取り込みの流れ
 ```
 
 ## セットアップ
@@ -190,10 +197,27 @@ flutter run
   VM のコンテキスト共有で `this` (State) を暗黙キャプチャし「object is unsendable」で落ちる。
   isolate 処理は必ず static メソッド / top-level 関数経由にする (実機で発見・修正済み)。
   また `VerticalDivider` は高さ制約を無限に膨らませるため、固定高の Container で代替。
+- PDF の取り込み (ホームの「PDF を取り込む」= 新しいブック、ブックのメニュー = そのブックの末尾) は
+  ページを画像化して保存するため、PDF の文字層 (検索・コピー) は残らない。パスワードで保護された
+  PDF は開いた時点で断る。中断したときは取り込み済みのページを残す (撮影と同じ)。
+  検討した `printing` 5.14 系の `Printing.raster` は全ページを先に描いて Dart 側へ溜める作りで、
+  ページ数が多いとメモリが膨らむため、1 ページずつ要求する小さな窓口を自前で持っている
+  (Android: `android/app/src/main/kotlin/com/kjranyone/futoji/PdfRasterizer.kt`。
+  PdfRenderer はスレッド安全ではないので open / size / render / close を 1 本のワーカースレッドで
+  順番に実行し、画素は `Bitmap.getPixels` (Color の ARGB) から RGBA に詰め替えることで
+  端末のバイト順 (ARM: RGBA / x86: BGRA) に依存しないようにしている)
+- **PDF 取り込みの実機検証済み** (2026-12-06, Lenovo TB-J716F / Android 16 / arm64):
+  新しいブックへの取り込み (A4 4 ページで約 3 秒、約 2 ページ/秒)、ブックのメニューから既存ブックの
+  末尾への追加、横長ページ (MediaBox が横長) と /Rotate 90 のページが正しい向き・縦横比で保存される
+  こと、40 ページの取り込み中の「中断」 (8 ページで止まり「(中断しました)」と出る)、パスワード付き PDF
+  と壊れたファイルの文言。横向きページのサムネイルは縦長のタイルに合わせて中央が切り抜かれる
+  (横向きで撮ったページと同じ表示)。iOS 版は未検証
 
 ## 今後の拡張アイデア
 
 - ギャラリーからの取り込み
+- PDF のページ範囲を指定して取り込む
+- 他のアプリの共有シートから PDF を受け取る (「Futoji で開く」)
 - ページ並べ替え (ドラッグ&ドロップ)
 - 自動連写 (ページめくり検出)
 

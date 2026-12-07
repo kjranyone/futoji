@@ -16,9 +16,13 @@ class MainActivity : FlutterActivity() {
     private var pendingResult: MethodChannel.Result? = null
     private var pendingSource: String? = null
     private val io = Executors.newSingleThreadExecutor()
+    private var pdfRasterizer: PdfRasterizer? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // PDF の取り込み: ページを画像にする (lib/services/pdf_import.dart)
+        pdfRasterizer = PdfRasterizer(
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "futoji/pdf"))
         // カメラ画面のライブ枠・自動撮影の座標変換に使う画面の回転 (度)。
         // CameraX が本撮影とプレビューの向きを決めるのと同じ既定ディスプレイの値を返す
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "futoji/display")
@@ -71,6 +75,12 @@ class MainActivity : FlutterActivity() {
                 }
                 startActivityForResult(intent, saveRequest)
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        super.cleanUpFlutterEngine(flutterEngine)
+        pdfRasterizer?.dispose()
+        pdfRasterizer = null
     }
 
     @Deprecated("FlutterActivity の onActivityResult を使う")

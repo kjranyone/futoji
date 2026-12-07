@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -91,7 +92,7 @@ class ImagePipeline {
           ];
     // デコードは端末のデコーダで縮小しながら行う (純 Dart の全画素デコードは
     // 実機で約 11 秒かかっていた)。長辺 2600px は A4 を 300dpi よりやや粗めにした上限。
-    final decoded = await decodeImageCapped(bytes, cap: _saveCap);
+    final decoded = await decodeImageCapped(bytes, cap: kSaveLongSideCap);
     lap('decode');
     final focal35 = _focal35mmOf(bytes);
     final ai = aiSharpen ? await _aiArgs() : null;
@@ -100,34 +101,24 @@ class ImagePipeline {
     lap('isolate');
     timings?.addAll(prepared.timings);
 
-    // WebP エンコードはネイティブ (プラットフォームチャネル) なのでメイン isolate で。
-    // プラグインは Android 側のスレッドプールで処理するので、本体とサムネイルを同時に投げる
-    final webpWatch = Stopwatch()..start();
-    final thumbFuture = FlutterImageCompress.compressWithList(
-      prepared.thumbBmp,
-      quality: 80,
-      format: CompressFormat.webp,
-    ).whenComplete(() => timings?['webp_thumb'] = webpWatch.elapsedMilliseconds);
-    final fullWebp = await FlutterImageCompress.compressWithList(
-      prepared.fullBmp,
-      quality: 84,
-      format: CompressFormat.webp,
-    );
-    timings?['webp_full'] = webpWatch.elapsedMilliseconds;
-    final thumbWebp = await thumbFuture;
-    lap('webp');
-    final imageFile = File(AppPaths.imagePathFor(pageId));
-    await imageFile.writeAsBytes(fullWebp);
-    final thumbFile = File(AppPaths.thumbPathFor(pageId));
-    await thumbFile.writeAsBytes(thumbWebp);
-    lap('write');
+    return _encodeAndWrite(prepared, pageId, timings: timings, lap: lap);
+  }
 
-    return ScanResult(
-      imageFile: imageFile,
-      thumbFile: thumbFile,
-      width: prepared.width,
-      height: prepared.height,
-    );
+  /// すでに補正済みのページ画像を保存する (PDF の取り込みなど、台形補正が要らない
+  /// ページ向け)。[rgba] は行優先の RGBA (非乗算済み)。透明な部分は白い紙に乗せて
+  /// 本文とサムネイルを WebP で書く。曲がり補正・AI シャープ化・減色はかけない
+  /// (元から整った画像のため)。
+  ///
+  /// [encodeWebp] は主にテスト用の差し替え (既定は端末ネイティブの WebP エンコーダ)。
+  static Future<ScanResult> saveRenderedPage({
+    required Uint8List rgba,
+    required int width,
+    required int height,
+    required String pageId,
+    Future<Uint8List> Function(Uint8List image, int quality)? encodeWebp,
+  }) async {
+    final prepared = await Isolate.run(() => _prepareRenderedData(rgba, width, height));
+    return _encodeAndWrite(prepared, pageId, encodeWebp: encodeWebp);
   }
 
   /// 保存済みの WebP を [angle] 度 (右回り) 回して [dst] に書く。縮小はしない。
@@ -145,6 +136,49 @@ class ImagePipeline {
       format: CompressFormat.webp,
     );
     if (out == null) throw StateError('ページの回転に失敗しました: $src');
+  }
+
+  /// WebP エンコード (端末ネイティブ)。
+  static Future<Uint8List> _encodeWebp(Uint8List image, int quality) =>
+      FlutterImageCompress.compressWithList(
+        image,
+        quality: quality,
+        format: CompressFormat.webp,
+      );
+
+  /// [prepared] の本文とサムネイルを WebP で保存する。エンコードはネイティブ
+  /// (プラットフォームチャネル) なのでメイン isolate で行う。プラグインは Android 側の
+  /// スレッドプールで処理するので、本体とサムネイルを同時に投げる。
+  static Future<ScanResult> _encodeAndWrite(
+    _Prepared prepared,
+    String pageId, {
+    Future<Uint8List> Function(Uint8List image, int quality)? encodeWebp,
+    Map<String, int>? timings,
+    void Function(String name)? lap,
+  }) async {
+    final encode = encodeWebp ?? _encodeWebp;
+    final webpWatch = Stopwatch()..start();
+    final thumbFuture = encode(prepared.thumbBmp, 80)
+        .whenComplete(() => timings?['webp_thumb'] = webpWatch.elapsedMilliseconds);
+    // 本体が失敗して先に抜けたとき、サムネイル側の失敗が未処理の例外として残らないよう
+    // 受けておく (結果は下で await して、本体と同じように呼び出し元へ伝える)
+    unawaited(thumbFuture.then<void>((_) {}, onError: (Object _) {}));
+    final fullWebp = await encode(prepared.fullBmp, 84);
+    timings?['webp_full'] = webpWatch.elapsedMilliseconds;
+    final thumbWebp = await thumbFuture;
+    lap?.call('webp');
+    final imageFile = File(AppPaths.imagePathFor(pageId));
+    await imageFile.writeAsBytes(fullWebp);
+    final thumbFile = File(AppPaths.thumbPathFor(pageId));
+    await thumbFile.writeAsBytes(thumbWebp);
+    lap?.call('write');
+
+    return ScanResult(
+      imageFile: imageFile,
+      thumbFile: thumbFile,
+      width: prepared.width,
+      height: prepared.height,
+    );
   }
 }
 
@@ -186,8 +220,11 @@ double? _focal35mmOf(Uint8List bytes) {
   }
 }
 
-/// 保存画像の長辺上限。
-const int _saveCap = 2600;
+/// 保存画像の長辺上限。スキャンも PDF の取り込みもこれに揃える。
+const int kSaveLongSideCap = 2600;
+
+/// サムネイルの長辺 (px)。
+const int kThumbLongSide = 420;
 
 Uint8List? _aiModel;
 
@@ -234,7 +271,7 @@ Future<PageDewarp?> estimateDewarpForQuad({
 }
 
 /// isolate 上で実行する重い前処理 (回転→台形補正→BMP化)。
-/// [decoded] は正立・長辺 [_saveCap] 以下にデコード済みの画像。
+/// [decoded] は正立・長辺 [kSaveLongSideCap] 以下にデコード済みの画像。
 /// クロージャ経由で this を送らないよう top-level 関数にしてある。
 Future<_Prepared> _prepareScanData(img.Image decoded, List<List<double>> corners,
     int rotationDeg, List<Object?>? frame, bool reduceColors, List<Object?>? ai,
@@ -339,7 +376,7 @@ Future<_Prepared> _prepareScanData(img.Image decoded, List<List<double>> corners
     lap('bmp');
 
     // サムネイル (長辺 420px, 面積平均)
-    final (thumbRgb, tw, th) = downscaleRgbBox(warpedBytes, outW, outH, 420);
+    final (thumbRgb, tw, th) = downscaleRgbBox(warpedBytes, outW, outH, kThumbLongSide);
     final thumbBmp = encodeBmp24(thumbRgb, tw, th);
     lap('thumb');
 
@@ -350,5 +387,20 @@ Future<_Prepared> _prepareScanData(img.Image decoded, List<List<double>> corners
       height: outH,
       timings: timings,
     );
+}
+
+/// isolate 上で実行する: すでにできているページ画像 (RGBA) を白地の RGB にして、
+/// WebP 変換用の BMP とサムネイルを作る ([ImagePipeline.saveRenderedPage])。
+/// クロージャ経由で this を送らないよう top-level 関数にしてある。
+_Prepared _prepareRenderedData(Uint8List rgba, int width, int height) {
+  final rgb = rgbaToRgbOnWhite(rgba, width, height);
+  final fullBmp = encodeBmp24(rgb, width, height);
+  final (thumbRgb, tw, th) = downscaleRgbBox(rgb, width, height, kThumbLongSide);
+  return _Prepared(
+    fullBmp: fullBmp,
+    thumbBmp: encodeBmp24(thumbRgb, tw, th),
+    width: width,
+    height: height,
+  );
 }
 

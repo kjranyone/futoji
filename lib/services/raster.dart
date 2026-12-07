@@ -85,3 +85,26 @@ Uint8List encodeBmp24(Uint8List rgb, int w, int h) {
   }
   return (out, tw, th);
 }
+
+/// RGBA (4ch, 行優先・非乗算済み) を白い紙に乗せて RGB (3ch, 行優先) に詰め替える。
+/// PDF のページなど、透明な部分を白い紙として保存したい画像向け。
+/// a=255 ならそのまま、a=0 なら白、その間は白と混ぜる (c・a/255 + 255・(1−a/255))。
+Uint8List rgbaToRgbOnWhite(Uint8List rgba, int w, int h) {
+  final out = Uint8List(w * h * 3);
+  var s = 0;
+  var d = 0;
+  for (int i = 0; i < w * h; i++, s += 4, d += 3) {
+    final a = rgba[s + 3];
+    if (a == 255) {
+      out[d] = rgba[s];
+      out[d + 1] = rgba[s + 1];
+      out[d + 2] = rgba[s + 2];
+    } else {
+      final inv = 255 - a;
+      out[d] = (rgba[s] * a + 255 * inv + 127) ~/ 255;
+      out[d + 1] = (rgba[s + 1] * a + 255 * inv + 127) ~/ 255;
+      out[d + 2] = (rgba[s + 2] * a + 255 * inv + 127) ~/ 255;
+    }
+  }
+  return out;
+}

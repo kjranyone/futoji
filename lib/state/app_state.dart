@@ -9,6 +9,7 @@ import '../models/music_page.dart';
 import '../services/db_service.dart';
 import '../services/ids.dart';
 import '../services/image_pipeline.dart';
+import '../services/pdf_import.dart';
 import '../services/storage.dart';
 
 /// アプリ全体の状態 (ブック・ページの CRUD)。
@@ -210,6 +211,64 @@ class AppState extends ChangeNotifier {
       aiSharpen: aiSharpen,
       dewarp: dewarp,
     );
+    return _appendPage(document, pages, pageId, scan);
+  }
+
+  /// すでに画像ができているページ (PDF の取り込みなど) をブックの末尾に保存する。
+  /// [rgba] は行優先の RGBA (非乗算済み)。
+  Future<MusicPage> addImportedPage({
+    required MusicDocument document,
+    required Uint8List rgba,
+    required int width,
+    required int height,
+    Future<Uint8List> Function(Uint8List image, int quality)? encodeWebp,
+  }) async {
+    final pages = await pagesOf(document.id);
+    final pageId = newId();
+    final scan = await ImagePipeline.saveRenderedPage(
+      rgba: rgba,
+      width: width,
+      height: height,
+      pageId: pageId,
+      encodeWebp: encodeWebp,
+    );
+    return _appendPage(document, pages, pageId, scan);
+  }
+
+  /// 開いてある PDF をブックの末尾に取り込む (全ページを先頭から順に)。
+  /// [rasterizer] はページ数を得るためにすでに開いたもので、閉じるのは呼び出し元。
+  /// [isCancelled] が true を返したら次のページから取りやめ、それまでのページは残す。
+  /// [onProgress] は 1 ページ保存するごとに (保存済みページ数, 総ページ数) を返す。
+  /// [encodeWebp] は主にテスト用の差し替え。
+  Future<PdfImportResult> importPdf({
+    required MusicDocument document,
+    required PdfRasterizer rasterizer,
+    required int pageCount,
+    bool Function()? isCancelled,
+    void Function(int done, int total)? onProgress,
+    Future<Uint8List> Function(Uint8List image, int quality)? encodeWebp,
+  }) =>
+      importPdfPages(
+        rasterizer: rasterizer,
+        pageCount: pageCount,
+        isCancelled: isCancelled,
+        onProgress: onProgress,
+        onPage: (_, rgba, width, height) => addImportedPage(
+          document: document,
+          rgba: rgba,
+          width: width,
+          height: height,
+          encodeWebp: encodeWebp,
+        ),
+      );
+
+  /// 保存済みの画像を、ブックの末尾のページとして登録する。
+  Future<MusicPage> _appendPage(
+    MusicDocument document,
+    List<MusicPage> pages,
+    String pageId,
+    ScanResult scan,
+  ) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final page = MusicPage(
       id: pageId,

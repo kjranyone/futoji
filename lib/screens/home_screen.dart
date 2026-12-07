@@ -15,6 +15,7 @@ import '../theme.dart';
 import '../utils.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/image_fade_in.dart';
+import '../widgets/pdf_import_actions.dart';
 import '../widgets/update_prompt.dart';
 
 /// ブック一覧。ブック一覧・ページ一覧・ビューアは黒背景で揃える。
@@ -145,11 +146,27 @@ class _HomeScreenState extends State<_HomeView> {
           );
         },
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'home-scan',
-        icon: const Icon(Icons.photo_camera),
-        label: const Text('スキャン'),
-        onPressed: () => _startScan(context),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          // 補助的な操作なので、主操作 (スキャン) より控えめな配色にする
+          FloatingActionButton.extended(
+            heroTag: 'home-pdf-import',
+            backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+            foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+            icon: const Icon(Icons.upload_file_outlined),
+            label: const Text('PDF を取り込む'),
+            onPressed: () => promptPdfImport(context),
+          ),
+          const SizedBox(height: 12),
+          FloatingActionButton.extended(
+            heroTag: 'home-scan',
+            icon: const Icon(Icons.photo_camera),
+            label: const Text('スキャン'),
+            onPressed: () => _startScan(context),
+          ),
+        ],
       ),
     );
   }
@@ -343,7 +360,9 @@ class _EmptyState extends StatelessWidget {
             Text('楽譜やプリントをスキャンして保存', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(
-              '右下の「スキャン」から楽譜やプリントを\nカメラで読み取れます。\n紙面は自動で検出・補正され、WebPで保存されます。',
+              '右下の「スキャン」で楽譜やプリントをカメラで読み取れます。\n'
+              'PDF ファイルなら「PDF を取り込む」から。\n'
+              '紙面は自動で検出・補正され、WebPで保存されます。',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
